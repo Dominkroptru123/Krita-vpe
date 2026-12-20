@@ -131,6 +131,31 @@ local isfile = isfile or function(file)
 	return suc and res ~= nil and res ~= ''
 end
 
+local function ensureFolder(path)
+	if not isfolder or not makefolder then return end
+	local parts = path:split('/')
+	local current = ''
+	for i = 1, #parts - 1 do
+		current = current == '' and parts[i] or (current..'/'..parts[i])
+		if not isfolder(current) then
+			makefolder(current)
+		end
+	end
+end
+
+local function reloadVape()
+	shared.vapereload = true
+	if isfile('newvape/loader.lua') then
+		loadstring(readfile('newvape/loader.lua'), 'loader')()
+	elseif isfile('newvape/NewMainScript.lua') then
+		loadstring(readfile('newvape/NewMainScript.lua'), 'loader')()
+	elseif isfile('newvape/main.lua') then
+		loadstring(readfile('newvape/main.lua'), 'main')()
+	else
+		mainapi:CreateNotification('Vape', 'Local loader not found (newvape/loader.lua).', 5, 'alert')
+	end
+end
+
 local getfontsize = function(text, size, font)
 	fontsize.Text = text
 	fontsize.Size = size
@@ -212,7 +237,7 @@ local function addMaid(object)
 	end
 end
 
-local function addTooltip(gui, text)
+local function addTooltip(guiObj, text)
 	if not text then return end
 
 	local function tooltipMoved(x, y)
@@ -224,14 +249,14 @@ local function addTooltip(gui, text)
 		tooltip.Visible = toolblur.Visible
 	end
 
-	gui.MouseEnter:Connect(function(x, y)
+	guiObj.MouseEnter:Connect(function(x, y)
 		local tooltipSize = getfontsize(text, tooltip.TextSize, uipallet.Font)
 		tooltip.Size = UDim2.fromOffset(tooltipSize.X + 10, tooltipSize.Y + 10)
 		tooltip.Text = text
 		tooltipMoved(x, y)
 	end)
-	gui.MouseMoved:Connect(tooltipMoved)
-	gui.MouseLeave:Connect(function()
+	guiObj.MouseMoved:Connect(tooltipMoved)
+	guiObj.MouseLeave:Connect(function()
 		tooltip.Visible = false
 	end)
 end
@@ -239,7 +264,7 @@ end
 local function checkKeybinds(compare, target, key)
 	if type(target) == 'table' then
 		if table.find(target, key) then
-			for i, v in target do
+			for _, v in target do
 				if not table.find(compare, v) then
 					return false
 				end
@@ -249,24 +274,6 @@ local function checkKeybinds(compare, target, key)
 	end
 
 	return false
-end
-
-local function createDownloader(text)
-	if mainapi.Loaded ~= true then
-		local downloader = mainapi.Downloader
-		if not downloader then
-			downloader = Instance.new('TextLabel')
-			downloader.Size = UDim2.new(1, 0, 0, 40)
-			downloader.BackgroundTransparency = 1
-			downloader.TextStrokeTransparency = 0
-			downloader.TextSize = 20
-			downloader.TextColor3 = Color3.new(1, 1, 1)
-			downloader.FontFace = uipallet.Font
-			downloader.Parent = mainapi.gui
-			mainapi.Downloader = downloader
-		end
-		downloader.Text = 'Downloading '..text
-	end
 end
 
 local function createMobileButton(buttonapi, position)
@@ -310,19 +317,11 @@ local function createMobileButton(buttonapi, position)
 	buttonapi.Bind = {Button = button}
 end
 
-local function downloadFile(path, func)
-	if not isfile(path) then
-		createDownloader(path)
-		if path:find('.lua') then
-			res = '--This watermark is used to delete the file if its cached, remove it to make the file persist after vape updates.\n'..res
-		end
-		writefile(path, res)
-	end
-	return (func or readfile)(path)
-end
-
 getcustomasset = not inputService.TouchEnabled and assetfunction and function(path)
-	return downloadFile(path, assetfunction)
+	if isfile(path) then
+		return assetfunction(path)
+	end
+	return getcustomassets[path] or ''
 end or function(path)
 	return getcustomassets[path] or ''
 end
@@ -349,16 +348,16 @@ local function loadJson(path)
 	return suc and type(res) == 'table' and res or nil
 end
 
-local function makeDraggable(gui, window)
-	gui.InputBegan:Connect(function(inputObj)
+local function makeDraggable(guiObj, window)
+	guiObj.InputBegan:Connect(function(inputObj)
 		if window and not window.Visible then return end
 		if
 			(inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch)
-			and (inputObj.Position.Y - gui.AbsolutePosition.Y < 40 or window)
+			and (inputObj.Position.Y - guiObj.AbsolutePosition.Y < 40 or window)
 		then
 			local dragPosition = Vector2.new(
-				gui.AbsolutePosition.X - inputObj.Position.X,
-				gui.AbsolutePosition.Y - inputObj.Position.Y + guiService:GetGuiInset().Y
+				guiObj.AbsolutePosition.X - inputObj.Position.X,
+				guiObj.AbsolutePosition.Y - inputObj.Position.Y + guiService:GetGuiInset().Y
 			) / scale.Scale
 
 			local changed = inputService.InputChanged:Connect(function(input)
@@ -368,7 +367,7 @@ local function makeDraggable(gui, window)
 						dragPosition = (dragPosition // 3) * 3
 						position = (position // 3) * 3
 					end
-					gui.Position = UDim2.fromOffset((position.X / scale.Scale) + dragPosition.X, (position.Y / scale.Scale) + dragPosition.Y)
+					guiObj.Position = UDim2.fromOffset((position.X / scale.Scale) + dragPosition.X, (position.Y / scale.Scale) + dragPosition.Y)
 				end
 			end)
 
@@ -489,7 +488,6 @@ mainapi.Libraries = {
 
 local components
 components = {
---Components
 	Divider = function(children, text)
 		local divider = Instance.new('Frame')
 		divider.Name = 'Divider'
@@ -511,6 +509,1108 @@ components = {
 			divider.Position = UDim2.fromOffset(0, 26)
 			divider.Parent = label
 		end
+	end,
+
+	Button = function(optionsettings, children, parentapi)
+		local optionapi = {
+			Type = 'Button',
+			Name = optionsettings.Name
+		}
+		optionsettings.Function = optionsettings.Function or function() end
+
+		local button = Instance.new('TextButton')
+		button.Name = optionsettings.Name..'Button'
+		button.Size = UDim2.fromOffset(220, 40)
+		button.BackgroundColor3 = optionsettings.Darker and color.Dark(uipallet.Main, 0.02) or uipallet.Main
+		button.BorderSizePixel = 0
+		button.AutoButtonColor = false
+		button.Visible = optionsettings.Visible ~= false
+		button.Text = '          '..optionsettings.Name
+		button.TextXAlignment = Enum.TextXAlignment.Left
+		button.TextColor3 = color.Dark(uipallet.Text, 0.16)
+		button.TextSize = 14
+		button.FontFace = uipallet.Font
+		button.Parent = children
+		addTooltip(button, optionsettings.Tooltip)
+
+		button.MouseEnter:Connect(function()
+			button.TextColor3 = uipallet.Text
+			button.BackgroundColor3 = color.Light(uipallet.Main, 0.02)
+		end)
+		button.MouseLeave:Connect(function()
+			button.TextColor3 = color.Dark(uipallet.Text, 0.16)
+			button.BackgroundColor3 = optionsettings.Darker and color.Dark(uipallet.Main, 0.02) or uipallet.Main
+		end)
+		button.MouseButton1Click:Connect(function()
+			task.spawn(optionsettings.Function)
+		end)
+
+		optionapi.Object = button
+		if parentapi and parentapi.Options and not parentapi.Options[optionsettings.Name] then
+			parentapi.Options[optionsettings.Name] = optionapi
+		end
+
+		return optionapi
+	end,
+
+	Toggle = function(optionsettings, children, parentapi)
+		local optionapi = {
+			Type = 'Toggle',
+			Name = optionsettings.Name,
+			Enabled = false,
+			Index = parentapi and parentapi.Options and getTableSize(parentapi.Options) or 0
+		}
+		optionsettings.Function = optionsettings.Function or function() end
+
+		local hovered = false
+		local toggle = Instance.new('TextButton')
+		toggle.Name = optionsettings.Name..'Toggle'
+		toggle.Size = UDim2.fromOffset(220, 40)
+		toggle.BackgroundColor3 = optionsettings.Darker and color.Dark(uipallet.Main, 0.02) or uipallet.Main
+		toggle.BorderSizePixel = 0
+		toggle.AutoButtonColor = false
+		toggle.Visible = optionsettings.Visible ~= false
+		toggle.Text = '          '..optionsettings.Name
+		toggle.TextXAlignment = Enum.TextXAlignment.Left
+		toggle.TextColor3 = color.Dark(uipallet.Text, 0.16)
+		toggle.TextSize = 14
+		toggle.FontFace = uipallet.Font
+		toggle.Parent = children
+		addTooltip(toggle, optionsettings.Tooltip)
+
+		local knob = Instance.new('Frame')
+		knob.Name = 'Knob'
+		knob.Size = UDim2.fromOffset(22, 12)
+		knob.Position = UDim2.new(1, -30, 0, 14)
+		knob.BackgroundColor3 = color.Light(uipallet.Main, 0.14)
+		knob.Parent = toggle
+		addCorner(knob, UDim.new(1, 0))
+		local knobmain = Instance.new('Frame')
+		knobmain.Name = 'Knob'
+		knobmain.Size = UDim2.fromOffset(8, 8)
+		knobmain.Position = UDim2.fromOffset(2, 2)
+		knobmain.BackgroundColor3 = uipallet.Main
+		knobmain.Parent = knob
+		addCorner(knobmain, UDim.new(1, 0))
+
+		function optionapi:Color(hue, sat, val, rainbow)
+			if self.Enabled then
+				tween:Cancel(knob)
+				knob.BackgroundColor3 = rainbow and Color3.fromHSV(mainapi:Color((hue - (self.Index * 0.075)) % 1)) or Color3.fromHSV(hue, sat, val)
+			end
+		end
+
+		function optionapi:Toggle()
+			self.Enabled = not self.Enabled
+			tween:Tween(knob, uipallet.Tween, {
+				BackgroundColor3 = self.Enabled and Color3.fromHSV(
+					mainapi.GUIColor.Hue,
+					mainapi.GUIColor.Sat,
+					mainapi.GUIColor.Value
+				) or (hovered and color.Light(uipallet.Main, 0.37) or color.Light(uipallet.Main, 0.14))
+			})
+			tween:Tween(knobmain, uipallet.Tween, {
+				Position = UDim2.fromOffset(self.Enabled and 12 or 2, 2)
+			})
+			task.spawn(optionsettings.Function, self.Enabled)
+		end
+
+		function optionapi:Save(tab)
+			tab[optionsettings.Name] = {Enabled = self.Enabled}
+		end
+
+		function optionapi:Load(tab)
+			if tab.Enabled ~= self.Enabled then
+				self:Toggle()
+			end
+		end
+
+		toggle.MouseEnter:Connect(function()
+			hovered = true
+			toggle.TextColor3 = uipallet.Text
+			if not optionapi.Enabled then
+				tween:Tween(knob, uipallet.Tween, {
+					BackgroundColor3 = color.Light(uipallet.Main, 0.37)
+				})
+			end
+		end)
+		toggle.MouseLeave:Connect(function()
+			hovered = false
+			toggle.TextColor3 = color.Dark(uipallet.Text, 0.16)
+			if not optionapi.Enabled then
+				tween:Tween(knob, uipallet.Tween, {
+					BackgroundColor3 = color.Light(uipallet.Main, 0.14)
+				})
+			end
+		end)
+		toggle.MouseButton1Click:Connect(function()
+			optionapi:Toggle()
+		end)
+
+		optionapi.Object = toggle
+		if optionsettings.Default then
+			optionapi:Toggle()
+		end
+		if parentapi and parentapi.Options and not parentapi.Options[optionsettings.Name] then
+			parentapi.Options[optionsettings.Name] = optionapi
+		end
+
+		return optionapi
+	end,
+
+	Slider = function(optionsettings, children, parentapi)
+		local decimal = optionsettings.Decimal or 1
+		local min = optionsettings.Min or 0
+		local max = optionsettings.Max or 100
+		local default = optionsettings.Default or min
+		local optionapi = {
+			Type = 'Slider',
+			Name = optionsettings.Name,
+			Value = default,
+			Index = parentapi and parentapi.Options and getTableSize(parentapi.Options) or 0
+		}
+		optionsettings.Function = optionsettings.Function or function() end
+
+		local slider = Instance.new('TextButton')
+		slider.Name = optionsettings.Name..'Slider'
+		slider.Size = UDim2.fromOffset(220, 50)
+		slider.BackgroundColor3 = optionsettings.Darker and color.Dark(uipallet.Main, 0.02) or uipallet.Main
+		slider.BorderSizePixel = 0
+		slider.AutoButtonColor = false
+		slider.Visible = optionsettings.Visible ~= false
+		slider.Text = ''
+		slider.Parent = children
+		addTooltip(slider, optionsettings.Tooltip)
+
+		local title = Instance.new('TextLabel')
+		title.Name = 'Title'
+		title.Size = UDim2.fromOffset(130, 30)
+		title.Position = UDim2.fromOffset(10, 2)
+		title.BackgroundTransparency = 1
+		title.Text = optionsettings.Name
+		title.TextXAlignment = Enum.TextXAlignment.Left
+		title.TextColor3 = color.Dark(uipallet.Text, 0.16)
+		title.TextSize = 11
+		title.FontFace = uipallet.Font
+		title.Parent = slider
+
+		local valuebox = Instance.new('TextBox')
+		valuebox.Name = 'Value'
+		valuebox.Size = UDim2.fromOffset(70, 30)
+		valuebox.Position = UDim2.new(1, -10, 0, 2)
+		valuebox.AnchorPoint = Vector2.new(1, 0)
+		valuebox.BackgroundTransparency = 1
+		valuebox.Text = tostring(default)..(optionsettings.Suffix or '')
+		valuebox.TextXAlignment = Enum.TextXAlignment.Right
+		valuebox.TextColor3 = color.Dark(uipallet.Text, 0.16)
+		valuebox.TextSize = 11
+		valuebox.FontFace = uipallet.Font
+		valuebox.ClearTextOnFocus = true
+		valuebox.Parent = slider
+
+		local holder = Instance.new('Frame')
+		holder.Name = 'Slider'
+		holder.Size = UDim2.fromOffset(200, 2)
+		holder.Position = UDim2.fromOffset(10, 37)
+		holder.BackgroundColor3 = color.Light(uipallet.Main, 0.14)
+		holder.BorderSizePixel = 0
+		holder.Parent = slider
+
+		local fill = Instance.new('Frame')
+		fill.Name = 'Fill'
+		fill.Size = UDim2.fromScale(math.clamp((default - min) / math.max(max - min, 0.0001), 0, 1), 1)
+		fill.BackgroundColor3 = Color3.fromHSV(mainapi.GUIColor.Hue, mainapi.GUIColor.Sat, mainapi.GUIColor.Value)
+		fill.BorderSizePixel = 0
+		fill.Parent = holder
+
+		local knobframe = Instance.new('Frame')
+		knobframe.Name = 'Knob'
+		knobframe.Size = UDim2.fromOffset(20, 4)
+		knobframe.Position = UDim2.fromScale(1, 0.5)
+		knobframe.AnchorPoint = Vector2.new(0.5, 0.5)
+		knobframe.BackgroundTransparency = 1
+		knobframe.Parent = fill
+		local knob = Instance.new('Frame')
+		knob.Name = 'Knob'
+		knob.Size = UDim2.fromOffset(14, 14)
+		knob.Position = UDim2.fromScale(0.5, 0.5)
+		knob.AnchorPoint = Vector2.new(0.5, 0.5)
+		knob.BackgroundColor3 = uipallet.Text
+		knob.Parent = knobframe
+		addCorner(knob, UDim.new(1, 0))
+
+		function optionapi:Color(hue, sat, val, rainbow)
+			fill.BackgroundColor3 = rainbow and Color3.fromHSV(mainapi:Color((hue - (self.Index * 0.075)) % 1)) or Color3.fromHSV(hue, sat, val)
+		end
+
+		function optionapi:SetValue(val, final)
+			val = math.clamp(math.round(val * decimal) / decimal, min, max)
+			self.Value = val
+			valuebox.Text = tostring(val)..(optionsettings.Suffix or '')
+			local pct = math.clamp((val - min) / math.max(max - min, 0.0001), 0, 1)
+			tween:Tween(fill, uipallet.Tween, {
+				Size = UDim2.fromScale(pct, 1)
+			})
+			optionsettings.Function(val, final)
+		end
+
+		function optionapi:Save(tab)
+			tab[optionsettings.Name] = {Value = self.Value}
+		end
+
+		function optionapi:Load(tab)
+			if tab.Value ~= nil then
+				self:SetValue(tab.Value, true)
+			end
+		end
+
+		slider.InputBegan:Connect(function(inputObj)
+			if
+				(inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch)
+				and (inputObj.Position.Y - slider.AbsolutePosition.Y) > (20 * scale.Scale)
+			then
+				local function updateFromPos(x, final)
+					local pct = math.clamp((x - holder.AbsolutePosition.X) / math.max(holder.AbsoluteSize.X, 1), 0, 1)
+					optionapi:SetValue(min + ((max - min) * pct), final)
+				end
+
+				updateFromPos(inputObj.Position.X, false)
+				local changed = inputService.InputChanged:Connect(function(input)
+					if input.UserInputType == (inputObj.UserInputType == Enum.UserInputType.MouseButton1 and Enum.UserInputType.MouseMovement or Enum.UserInputType.Touch) then
+						updateFromPos(input.Position.X, false)
+					end
+				end)
+
+				local ended
+				ended = inputObj.Changed:Connect(function()
+					if inputObj.UserInputState == Enum.UserInputState.End then
+						updateFromPos(inputService:GetMouseLocation().X, true)
+						if changed then changed:Disconnect() end
+						if ended then ended:Disconnect() end
+					end
+				end)
+			end
+		end)
+		valuebox.FocusLost:Connect(function(enter)
+			if enter then
+				local num = tonumber(valuebox.Text)
+				if num then
+					optionapi:SetValue(num, true)
+					return
+				end
+			end
+			valuebox.Text = tostring(optionapi.Value)..(optionsettings.Suffix or '')
+		end)
+		slider.MouseEnter:Connect(function()
+			tween:Tween(knob, uipallet.Tween, {
+				Size = UDim2.fromOffset(16, 16)
+			})
+		end)
+		slider.MouseLeave:Connect(function()
+			tween:Tween(knob, uipallet.Tween, {
+				Size = UDim2.fromOffset(14, 14)
+			})
+		end)
+
+		optionapi.Object = slider
+		if parentapi and parentapi.Options and not parentapi.Options[optionsettings.Name] then
+			parentapi.Options[optionsettings.Name] = optionapi
+		end
+
+		return optionapi
+	end,
+
+	ColorSlider = function(optionsettings, children, parentapi)
+		local optionapi = {
+			Type = 'ColorSlider',
+			Name = optionsettings.Name,
+			Hue = optionsettings.Default or 0.44,
+			Sat = 1,
+			Value = 1,
+			Opacity = 1,
+			Rainbow = false
+		}
+		optionsettings.Function = optionsettings.Function or function() end
+
+		local slider = Instance.new('TextButton')
+		slider.Name = optionsettings.Name..'ColorSlider'
+		slider.Size = UDim2.fromOffset(220, 50)
+		slider.BackgroundColor3 = optionsettings.Darker and color.Dark(uipallet.Main, 0.02) or uipallet.Main
+		slider.BorderSizePixel = 0
+		slider.AutoButtonColor = false
+		slider.Visible = optionsettings.Visible ~= false
+		slider.Text = ''
+		slider.Parent = children
+		addTooltip(slider, optionsettings.Tooltip)
+
+		local title = Instance.new('TextLabel')
+		title.Name = 'Title'
+		title.Size = UDim2.fromOffset(110, 30)
+		title.Position = UDim2.fromOffset(10, 2)
+		title.BackgroundTransparency = 1
+		title.Text = optionsettings.Name
+		title.TextXAlignment = Enum.TextXAlignment.Left
+		title.TextColor3 = color.Dark(uipallet.Text, 0.16)
+		title.TextSize = 11
+		title.FontFace = uipallet.Font
+		title.Parent = slider
+
+		local preview = Instance.new('ImageButton')
+		preview.Name = 'Preview'
+		preview.Size = UDim2.fromOffset(12, 12)
+		preview.Position = UDim2.new(1, -22, 0, 10)
+		preview.BackgroundTransparency = 1
+		preview.Image = getcustomasset('newvape/assets/new/colorpreview.png')
+		preview.ImageColor3 = Color3.fromHSV(optionapi.Hue, optionapi.Sat, optionapi.Value)
+		preview.Parent = slider
+
+		local rainbow = Instance.new('TextButton')
+		rainbow.Name = 'Rainbow'
+		rainbow.Size = UDim2.fromOffset(12, 12)
+		rainbow.Position = UDim2.new(1, -42, 0, 10)
+		rainbow.BackgroundTransparency = 1
+		rainbow.Text = ''
+		rainbow.Parent = slider
+		local rainbow1 = Instance.new('ImageLabel')
+		rainbow1.Size = UDim2.fromOffset(12, 12)
+		rainbow1.BackgroundTransparency = 1
+		rainbow1.Image = getcustomasset('newvape/assets/new/rainbow_1.png')
+		rainbow1.ImageColor3 = color.Light(uipallet.Main, 0.37)
+		rainbow1.Parent = rainbow
+		local rainbow2 = rainbow1:Clone()
+		rainbow2.Image = getcustomasset('newvape/assets/new/rainbow_2.png')
+		rainbow2.Parent = rainbow
+		local rainbow3 = rainbow1:Clone()
+		rainbow3.Image = getcustomasset('newvape/assets/new/rainbow_3.png')
+		rainbow3.Parent = rainbow
+		local rainbow4 = rainbow1:Clone()
+		rainbow4.Image = getcustomasset('newvape/assets/new/rainbow_4.png')
+		rainbow4.Parent = rainbow
+
+		local holder = Instance.new('Frame')
+		holder.Name = 'Slider'
+		holder.Size = UDim2.fromOffset(200, 2)
+		holder.Position = UDim2.fromOffset(10, 37)
+		holder.BackgroundColor3 = Color3.new(1, 1, 1)
+		holder.BorderSizePixel = 0
+		holder.Parent = slider
+		local rainbowTable = {}
+		for i = 0, 1, 0.1 do
+			table.insert(rainbowTable, ColorSequenceKeypoint.new(i, Color3.fromHSV(i, 1, 1)))
+		end
+		local uigradient = Instance.new('UIGradient')
+		uigradient.Color = ColorSequence.new(rainbowTable)
+		uigradient.Parent = holder
+
+		local fill = Instance.new('Frame')
+		fill.Name = 'Fill'
+		fill.Size = UDim2.fromScale(math.clamp(optionapi.Hue, 0.04, 0.96), 1)
+		fill.BackgroundTransparency = 1
+		fill.Parent = holder
+		local knobframe = Instance.new('Frame')
+		knobframe.Size = UDim2.fromOffset(20, 4)
+		knobframe.Position = UDim2.fromScale(1, 0.5)
+		knobframe.AnchorPoint = Vector2.new(0.5, 0.5)
+		knobframe.BackgroundTransparency = 1
+		knobframe.Parent = fill
+		local knob = Instance.new('Frame')
+		knob.Size = UDim2.fromOffset(14, 14)
+		knob.Position = UDim2.fromScale(0.5, 0.5)
+		knob.AnchorPoint = Vector2.new(0.5, 0.5)
+		knob.BackgroundColor3 = uipallet.Text
+		knob.Parent = knobframe
+		addCorner(knob, UDim.new(1, 0))
+
+		local function createSubSlider(name, gradientColor, initial)
+			local sub = Instance.new('TextButton')
+			sub.Name = optionsettings.Name..name
+			sub.Size = UDim2.fromOffset(220, 50)
+			sub.BackgroundColor3 = color.Dark(uipallet.Main, 0.02)
+			sub.BorderSizePixel = 0
+			sub.AutoButtonColor = false
+			sub.Visible = false
+			sub.Text = ''
+			sub.Parent = children
+			local subtitle = Instance.new('TextLabel')
+			subtitle.Size = UDim2.fromOffset(100, 30)
+			subtitle.Position = UDim2.fromOffset(10, 2)
+			subtitle.BackgroundTransparency = 1
+			subtitle.Text = name
+			subtitle.TextXAlignment = Enum.TextXAlignment.Left
+			subtitle.TextColor3 = color.Dark(uipallet.Text, 0.16)
+			subtitle.TextSize = 11
+			subtitle.FontFace = uipallet.Font
+			subtitle.Parent = sub
+			local subholder = Instance.new('Frame')
+			subholder.Name = 'Slider'
+			subholder.Size = UDim2.fromOffset(200, 2)
+			subholder.Position = UDim2.fromOffset(10, 37)
+			subholder.BackgroundColor3 = Color3.new(1, 1, 1)
+			subholder.BorderSizePixel = 0
+			subholder.Parent = sub
+			local subgrad = Instance.new('UIGradient')
+			subgrad.Color = gradientColor
+			subgrad.Parent = subholder
+			local subfill = Instance.new('Frame')
+			subfill.Name = 'Fill'
+			subfill.Size = UDim2.fromScale(math.clamp(initial, 0.04, 0.96), 1)
+			subfill.BackgroundTransparency = 1
+			subfill.Parent = subholder
+			local subknob = knob:Clone()
+			subknob.Position = UDim2.fromScale(1, 0.5)
+			subknob.Parent = subfill
+
+			sub.InputBegan:Connect(function(inputObj)
+				if
+					(inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch)
+					and (inputObj.Position.Y - sub.AbsolutePosition.Y) > (20 * scale.Scale)
+				then
+					local function update(x)
+						local val = math.clamp((x - subholder.AbsolutePosition.X) / math.max(subholder.AbsoluteSize.X, 1), 0, 1)
+						optionapi:SetValue(
+							nil,
+							name == 'Saturation' and val or nil,
+							name == 'Vibrance' and val or nil,
+							name == 'Opacity' and val or nil
+						)
+					end
+					update(inputObj.Position.X)
+					local changed = inputService.InputChanged:Connect(function(input)
+						if input.UserInputType == (inputObj.UserInputType == Enum.UserInputType.MouseButton1 and Enum.UserInputType.MouseMovement or Enum.UserInputType.Touch) then
+							update(input.Position.X)
+						end
+					end)
+					local ended
+					ended = inputObj.Changed:Connect(function()
+						if inputObj.UserInputState == Enum.UserInputState.End then
+							if changed then changed:Disconnect() end
+							if ended then ended:Disconnect() end
+						end
+					end)
+				end
+			end)
+			return sub
+		end
+
+		local satSlider = createSubSlider('Saturation', ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromHSV(0, 0, optionapi.Value)),
+			ColorSequenceKeypoint.new(1, Color3.fromHSV(optionapi.Hue, 1, optionapi.Value))
+		}), optionapi.Sat)
+		local vibSlider = createSubSlider('Vibrance', ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromHSV(0, 0, 0)),
+			ColorSequenceKeypoint.new(1, Color3.fromHSV(optionapi.Hue, optionapi.Sat, 1))
+		}), optionapi.Value)
+		local opSlider = createSubSlider('Opacity', ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.new()),
+			ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1))
+		}), optionapi.Opacity)
+
+		local expandbutton = Instance.new('TextButton')
+		expandbutton.Name = 'Expand'
+		expandbutton.Size = UDim2.fromOffset(17, 13)
+		expandbutton.Position = UDim2.new(0, getfontsize(title.Text, title.TextSize, uipallet.Font).X + 11, 0, 7)
+		expandbutton.BackgroundTransparency = 1
+		expandbutton.Text = ''
+		expandbutton.Parent = slider
+		local expandicon = Instance.new('ImageLabel')
+		expandicon.Size = UDim2.fromOffset(9, 5)
+		expandicon.Position = UDim2.fromOffset(4, 4)
+		expandicon.BackgroundTransparency = 1
+		expandicon.Image = getcustomasset('newvape/assets/new/expandicon.png')
+		expandicon.ImageColor3 = color.Dark(uipallet.Text, 0.43)
+		expandicon.Parent = expandbutton
+
+		function optionapi:SetValue(h, s, v, opacity)
+			self.Hue = h or self.Hue
+			self.Sat = s or self.Sat
+			self.Value = v or self.Value
+			self.Opacity = opacity or self.Opacity
+			preview.ImageColor3 = Color3.fromHSV(self.Hue, self.Sat, self.Value)
+			satSlider.Slider.UIGradient.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromHSV(0, 0, self.Value)),
+				ColorSequenceKeypoint.new(1, Color3.fromHSV(self.Hue, 1, self.Value))
+			})
+			vibSlider.Slider.UIGradient.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromHSV(0, 0, 0)),
+				ColorSequenceKeypoint.new(1, Color3.fromHSV(self.Hue, self.Sat, 1))
+			})
+			fill.Size = UDim2.fromScale(math.clamp(self.Hue, 0.04, 0.96), 1)
+			satSlider.Slider.Fill.Size = UDim2.fromScale(math.clamp(self.Sat, 0.04, 0.96), 1)
+			vibSlider.Slider.Fill.Size = UDim2.fromScale(math.clamp(self.Value, 0.04, 0.96), 1)
+			opSlider.Slider.Fill.Size = UDim2.fromScale(math.clamp(self.Opacity, 0.04, 0.96), 1)
+			optionsettings.Function(self.Hue, self.Sat, self.Value, self.Opacity)
+		end
+
+		function optionapi:Toggle()
+			self.Rainbow = not self.Rainbow
+			if self.Rainbow then
+				table.insert(mainapi.RainbowTable, self)
+				rainbow1.ImageColor3 = Color3.fromRGB(5, 127, 100)
+				rainbow2.ImageColor3 = Color3.fromRGB(228, 125, 43)
+				rainbow3.ImageColor3 = Color3.fromRGB(225, 46, 52)
+			else
+				local ind = table.find(mainapi.RainbowTable, self)
+				if ind then table.remove(mainapi.RainbowTable, ind) end
+				rainbow1.ImageColor3 = color.Light(uipallet.Main, 0.37)
+				rainbow2.ImageColor3 = color.Light(uipallet.Main, 0.37)
+				rainbow3.ImageColor3 = color.Light(uipallet.Main, 0.37)
+			end
+		end
+
+		function optionapi:Save(tab)
+			tab[optionsettings.Name] = {
+				Hue = self.Hue,
+				Sat = self.Sat,
+				Value = self.Value,
+				Opacity = self.Opacity,
+				Rainbow = self.Rainbow
+			}
+		end
+
+		function optionapi:Load(tab)
+			if tab.Rainbow and not self.Rainbow then
+				self:Toggle()
+			end
+			self:SetValue(tab.Hue, tab.Sat, tab.Value, tab.Opacity)
+		end
+
+		slider.InputBegan:Connect(function(inputObj)
+			if
+				(inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch)
+				and (inputObj.Position.Y - slider.AbsolutePosition.Y) > (20 * scale.Scale)
+			then
+				local function update(x)
+					local val = math.clamp((x - holder.AbsolutePosition.X) / math.max(holder.AbsoluteSize.X, 1), 0, 1)
+					if optionapi.Rainbow then optionapi:Toggle() end
+					optionapi:SetValue(val)
+				end
+				update(inputObj.Position.X)
+				local changed = inputService.InputChanged:Connect(function(input)
+					if input.UserInputType == (inputObj.UserInputType == Enum.UserInputType.MouseButton1 and Enum.UserInputType.MouseMovement or Enum.UserInputType.Touch) then
+						update(input.Position.X)
+					end
+				end)
+				local ended
+				ended = inputObj.Changed:Connect(function()
+					if inputObj.UserInputState == Enum.UserInputState.End then
+						if changed then changed:Disconnect() end
+						if ended then ended:Disconnect() end
+					end
+				end)
+			end
+		end)
+		rainbow.MouseButton1Click:Connect(function()
+			optionapi:Toggle()
+		end)
+		expandbutton.MouseButton1Click:Connect(function()
+			local vis = not satSlider.Visible
+			satSlider.Visible = vis
+			vibSlider.Visible = vis
+			opSlider.Visible = vis
+			expandicon.Rotation = vis and 180 or 0
+		end)
+		slider:GetPropertyChangedSignal('Visible'):Connect(function()
+			if not slider.Visible then
+				satSlider.Visible = false
+				vibSlider.Visible = false
+				opSlider.Visible = false
+				expandicon.Rotation = 0
+			end
+		end)
+
+		optionapi.Object = slider
+		if parentapi and parentapi.Options and not parentapi.Options[optionsettings.Name] then
+			parentapi.Options[optionsettings.Name] = optionapi
+		end
+
+		return optionapi
+	end,
+
+	Dropdown = function(optionsettings, children, parentapi)
+		local list = optionsettings.List or {}
+		local optionapi = {
+			Type = 'Dropdown',
+			Name = optionsettings.Name,
+			Value = optionsettings.Default or list[1] or '',
+			Expanded = false
+		}
+		optionsettings.Function = optionsettings.Function or function() end
+
+		local container = Instance.new('Frame')
+		container.Name = optionsettings.Name..'Dropdown'
+		container.Size = UDim2.fromOffset(220, 40)
+		container.BackgroundTransparency = 1
+		container.ClipsDescendants = true
+		container.Visible = optionsettings.Visible ~= false
+		container.Parent = children
+
+		local button = Instance.new('TextButton')
+		button.Size = UDim2.fromOffset(220, 40)
+		button.BackgroundColor3 = optionsettings.Darker and color.Dark(uipallet.Main, 0.02) or uipallet.Main
+		button.BorderSizePixel = 0
+		button.AutoButtonColor = false
+		button.Text = '          '..optionsettings.Name
+		button.TextXAlignment = Enum.TextXAlignment.Left
+		button.TextColor3 = color.Dark(uipallet.Text, 0.16)
+		button.TextSize = 14
+		button.FontFace = uipallet.Font
+		button.Parent = container
+		addTooltip(button, optionsettings.Tooltip)
+
+		local valuelabel = Instance.new('TextLabel')
+		valuelabel.Size = UDim2.fromOffset(90, 40)
+		valuelabel.Position = UDim2.new(1, -24, 0, 0)
+		valuelabel.AnchorPoint = Vector2.new(1, 0)
+		valuelabel.BackgroundTransparency = 1
+		valuelabel.Text = optionapi.Value
+		valuelabel.TextXAlignment = Enum.TextXAlignment.Right
+		valuelabel.TextColor3 = color.Dark(uipallet.Text, 0.35)
+		valuelabel.TextSize = 12
+		valuelabel.FontFace = uipallet.Font
+		valuelabel.Parent = button
+
+		local arrow = Instance.new('ImageLabel')
+		arrow.Size = UDim2.fromOffset(9, 5)
+		arrow.Position = UDim2.new(1, -18, 0, 18)
+		arrow.BackgroundTransparency = 1
+		arrow.Image = getcustomasset('newvape/assets/new/expandicon.png')
+		arrow.ImageColor3 = color.Dark(uipallet.Text, 0.43)
+		arrow.Parent = button
+
+		local listframe = Instance.new('Frame')
+		listframe.Size = UDim2.fromOffset(220, #list * 30)
+		listframe.Position = UDim2.fromOffset(0, 40)
+		listframe.BackgroundColor3 = color.Dark(uipallet.Main, 0.03)
+		listframe.BorderSizePixel = 0
+		listframe.Parent = container
+		local listlayout = Instance.new('UIListLayout')
+		listlayout.SortOrder = Enum.SortOrder.LayoutOrder
+		listlayout.Parent = listframe
+
+		function optionapi:SetValue(val, mouse)
+			self.Value = val
+			valuelabel.Text = tostring(val)
+			task.spawn(optionsettings.Function, val, mouse)
+		end
+
+		function optionapi:Save(tab)
+			tab[optionsettings.Name] = {Value = self.Value}
+		end
+
+		function optionapi:Load(tab)
+			if tab.Value ~= nil and table.find(list, tab.Value) then
+				self:SetValue(tab.Value, false)
+			end
+		end
+
+		for _, item in list do
+			local itembtn = Instance.new('TextButton')
+			itembtn.Name = item
+			itembtn.Size = UDim2.fromOffset(220, 30)
+			itembtn.BackgroundColor3 = color.Dark(uipallet.Main, 0.03)
+			itembtn.BorderSizePixel = 0
+			itembtn.AutoButtonColor = false
+			itembtn.Text = '              '..item
+			itembtn.TextXAlignment = Enum.TextXAlignment.Left
+			itembtn.TextColor3 = color.Dark(uipallet.Text, 0.25)
+			itembtn.TextSize = 13
+			itembtn.FontFace = uipallet.Font
+			itembtn.Parent = listframe
+			itembtn.MouseEnter:Connect(function()
+				itembtn.BackgroundColor3 = color.Light(uipallet.Main, 0.02)
+				itembtn.TextColor3 = uipallet.Text
+			end)
+			itembtn.MouseLeave:Connect(function()
+				itembtn.BackgroundColor3 = color.Dark(uipallet.Main, 0.03)
+				itembtn.TextColor3 = color.Dark(uipallet.Text, 0.25)
+			end)
+			itembtn.MouseButton1Click:Connect(function()
+				optionapi.Expanded = false
+				arrow.Rotation = 0
+				container.Size = UDim2.fromOffset(220, 40)
+				optionapi:SetValue(item, true)
+			end)
+		end
+
+		button.MouseButton1Click:Connect(function()
+			optionapi.Expanded = not optionapi.Expanded
+			arrow.Rotation = optionapi.Expanded and 180 or 0
+			container.Size = UDim2.fromOffset(220, optionapi.Expanded and (40 + (#list * 30)) or 40)
+		end)
+
+		optionapi.Object = container
+		if parentapi and parentapi.Options and not parentapi.Options[optionsettings.Name] then
+			parentapi.Options[optionsettings.Name] = optionapi
+		end
+
+		return optionapi
+	end,
+
+	Font = function(optionsettings, children, parentapi)
+		local fontList = {}
+		for _, name in {
+			'Arial', 'BuilderSans', 'Code', 'FredokaOne', 'Gotham', 'GothamBold',
+			'GothamMedium', 'Highway', 'IndieFlower', 'JosefinSans', 'Jura',
+			'Merriweather', 'Michroma', 'Nunito', 'Oswald', 'PermanentMarker',
+			'Roboto', 'RobotoCondensed', 'RobotoMono', 'Sarpanch', 'SourceSans',
+			'SourceSansBold', 'Ubuntu'
+		} do
+			if name ~= optionsettings.Blacklist then
+				local ok = pcall(function()
+					return Enum.Font[name]
+				end)
+				if ok then
+					table.insert(fontList, name)
+				end
+			end
+		end
+
+		local defaultName = fontList[1] or 'SourceSans'
+		local optionapi = {
+			Type = 'Font',
+			Name = optionsettings.Name,
+			FontName = defaultName,
+			Value = Font.fromEnum(Enum.Font[defaultName]),
+			Expanded = false
+		}
+		optionsettings.Function = optionsettings.Function or function() end
+
+		local container = Instance.new('Frame')
+		container.Name = optionsettings.Name..'Font'
+		container.Size = UDim2.fromOffset(220, 40)
+		container.BackgroundTransparency = 1
+		container.ClipsDescendants = true
+		container.Visible = optionsettings.Visible ~= false
+		container.Parent = children
+
+		local button = Instance.new('TextButton')
+		button.Size = UDim2.fromOffset(220, 40)
+		button.BackgroundColor3 = optionsettings.Darker and color.Dark(uipallet.Main, 0.02) or uipallet.Main
+		button.BorderSizePixel = 0
+		button.AutoButtonColor = false
+		button.Text = '          '..optionsettings.Name
+		button.TextXAlignment = Enum.TextXAlignment.Left
+		button.TextColor3 = color.Dark(uipallet.Text, 0.16)
+		button.TextSize = 14
+		button.FontFace = uipallet.Font
+		button.Parent = container
+
+		local valuelabel = Instance.new('TextLabel')
+		valuelabel.Size = UDim2.fromOffset(100, 40)
+		valuelabel.Position = UDim2.new(1, -24, 0, 0)
+		valuelabel.AnchorPoint = Vector2.new(1, 0)
+		valuelabel.BackgroundTransparency = 1
+		valuelabel.Text = defaultName
+		valuelabel.TextXAlignment = Enum.TextXAlignment.Right
+		valuelabel.TextColor3 = color.Dark(uipallet.Text, 0.35)
+		valuelabel.TextSize = 12
+		valuelabel.FontFace = uipallet.Font
+		valuelabel.Parent = button
+
+		local arrow = Instance.new('ImageLabel')
+		arrow.Size = UDim2.fromOffset(9, 5)
+		arrow.Position = UDim2.new(1, -18, 0, 18)
+		arrow.BackgroundTransparency = 1
+		arrow.Image = getcustomasset('newvape/assets/new/expandicon.png')
+		arrow.ImageColor3 = color.Dark(uipallet.Text, 0.43)
+		arrow.Parent = button
+
+		local listframe = Instance.new('ScrollingFrame')
+		listframe.Size = UDim2.fromOffset(220, math.min(#fontList * 28, 140))
+		listframe.Position = UDim2.fromOffset(0, 40)
+		listframe.BackgroundColor3 = color.Dark(uipallet.Main, 0.03)
+		listframe.BorderSizePixel = 0
+		listframe.ScrollBarThickness = 2
+		listframe.CanvasSize = UDim2.fromOffset(0, #fontList * 28)
+		listframe.Parent = container
+		local listlayout = Instance.new('UIListLayout')
+		listlayout.SortOrder = Enum.SortOrder.LayoutOrder
+		listlayout.Parent = listframe
+
+		function optionapi:SetValue(name)
+			local ok, enumFont = pcall(function()
+				return Enum.Font[name]
+			end)
+			if not ok or not enumFont then return end
+			self.FontName = name
+			self.Value = Font.fromEnum(enumFont)
+			valuelabel.Text = name
+			task.spawn(optionsettings.Function, self.Value)
+		end
+
+		function optionapi:Save(tab)
+			tab[optionsettings.Name] = {Value = self.FontName}
+		end
+
+		function optionapi:Load(tab)
+			if tab.Value then
+				self:SetValue(tab.Value)
+			end
+		end
+
+		for _, name in fontList do
+			local itembtn = Instance.new('TextButton')
+			itembtn.Name = name
+			itembtn.Size = UDim2.fromOffset(220, 28)
+			itembtn.BackgroundColor3 = color.Dark(uipallet.Main, 0.03)
+			itembtn.BorderSizePixel = 0
+			itembtn.AutoButtonColor = false
+			itembtn.Text = '              '..name
+			itembtn.TextXAlignment = Enum.TextXAlignment.Left
+			itembtn.TextColor3 = color.Dark(uipallet.Text, 0.25)
+			itembtn.TextSize = 13
+			itembtn.Font = Enum.Font[name]
+			itembtn.Parent = listframe
+			itembtn.MouseButton1Click:Connect(function()
+				optionapi.Expanded = false
+				arrow.Rotation = 0
+				container.Size = UDim2.fromOffset(220, 40)
+				optionapi:SetValue(name)
+			end)
+		end
+
+		button.MouseButton1Click:Connect(function()
+			optionapi.Expanded = not optionapi.Expanded
+			arrow.Rotation = optionapi.Expanded and 180 or 0
+			container.Size = UDim2.fromOffset(220, optionapi.Expanded and (40 + listframe.Size.Y.Offset) or 40)
+		end)
+
+		optionapi.Object = container
+		if parentapi and parentapi.Options and not parentapi.Options[optionsettings.Name] then
+			parentapi.Options[optionsettings.Name] = optionapi
+		end
+
+		return optionapi
+	end,
+
+	TextBox = function(optionsettings, children, parentapi)
+		local optionapi = {
+			Type = 'TextBox',
+			Name = optionsettings.Name,
+			Value = optionsettings.Default or ''
+		}
+		optionsettings.Function = optionsettings.Function or function() end
+
+		local holder = Instance.new('Frame')
+		holder.Name = optionsettings.Name..'TextBox'
+		holder.Size = UDim2.fromOffset(220, 44)
+		holder.BackgroundColor3 = optionsettings.Darker and color.Dark(uipallet.Main, 0.02) or uipallet.Main
+		holder.BorderSizePixel = 0
+		holder.Visible = optionsettings.Visible ~= false
+		holder.Parent = children
+		addTooltip(holder, optionsettings.Tooltip)
+
+		local box = Instance.new('TextBox')
+		box.Size = UDim2.fromOffset(200, 28)
+		box.Position = UDim2.fromOffset(10, 8)
+		box.BackgroundColor3 = color.Light(uipallet.Main, 0.03)
+		box.Text = optionapi.Value
+		box.PlaceholderText = optionsettings.Placeholder or optionsettings.Name
+		box.TextXAlignment = Enum.TextXAlignment.Left
+		box.TextColor3 = uipallet.Text
+		box.TextSize = 13
+		box.FontFace = uipallet.Font
+		box.ClearTextOnFocus = false
+		box.Parent = holder
+		addCorner(box, UDim.new(0, 4))
+		local pad = Instance.new('UIPadding')
+		pad.PaddingLeft = UDim.new(0, 8)
+		pad.PaddingRight = UDim.new(0, 8)
+		pad.Parent = box
+
+		function optionapi:SetValue(val)
+			self.Value = tostring(val or '')
+			box.Text = self.Value
+			task.spawn(optionsettings.Function, self.Value)
+		end
+
+		function optionapi:Save(tab)
+			tab[optionsettings.Name] = {Value = self.Value}
+		end
+
+		function optionapi:Load(tab)
+			if tab.Value ~= nil then
+				self:SetValue(tab.Value)
+			end
+		end
+
+		box.FocusLost:Connect(function()
+			optionapi:SetValue(box.Text)
+		end)
+
+		optionapi.Object = holder
+		if parentapi and parentapi.Options and not parentapi.Options[optionsettings.Name] then
+			parentapi.Options[optionsettings.Name] = optionapi
+		end
+
+		return optionapi
+	end,
+
+	TextList = function(optionsettings, children, parentapi)
+		local optionapi = {
+			Type = 'TextList',
+			Name = optionsettings.Name,
+			List = {},
+			ListEnabled = {},
+			Objects = {}
+		}
+		optionsettings.Function = optionsettings.Function or function() end
+		optionsettings.Color = optionsettings.Color or Color3.fromRGB(5, 134, 105)
+
+		local container = Instance.new('Frame')
+		container.Name = optionsettings.Name..'TextList'
+		container.Size = UDim2.fromOffset(220, 42)
+		container.BackgroundColor3 = optionsettings.Darker and color.Dark(uipallet.Main, 0.02) or uipallet.Main
+		container.BorderSizePixel = 0
+		container.Visible = optionsettings.Visible ~= false
+		container.Parent = children
+		addTooltip(container, optionsettings.Tooltip)
+
+		local layout = Instance.new('UIListLayout')
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		layout.Padding = UDim.new(0, 3)
+		layout.Parent = container
+
+		local addframe = Instance.new('Frame')
+		addframe.Size = UDim2.fromOffset(200, 32)
+		addframe.BackgroundColor3 = color.Light(uipallet.Main, 0.03)
+		addframe.Parent = container
+		addCorner(addframe)
+
+		local addbox = Instance.new('TextBox')
+		addbox.Size = UDim2.new(1, -34, 1, 0)
+		addbox.Position = UDim2.fromOffset(8, 0)
+		addbox.BackgroundTransparency = 1
+		addbox.Text = ''
+		addbox.PlaceholderText = optionsettings.Name or 'Add entry...'
+		addbox.TextXAlignment = Enum.TextXAlignment.Left
+		addbox.TextColor3 = uipallet.Text
+		addbox.TextSize = 13
+		addbox.FontFace = uipallet.Font
+		addbox.ClearTextOnFocus = false
+		addbox.Parent = addframe
+
+		local addbtn = Instance.new('ImageButton')
+		addbtn.Size = UDim2.fromOffset(16, 16)
+		addbtn.Position = UDim2.new(1, -24, 0, 8)
+		addbtn.BackgroundTransparency = 1
+		addbtn.Image = getcustomasset('newvape/assets/new/add.png')
+		addbtn.ImageColor3 = optionsettings.Color
+		addbtn.Parent = addframe
+
+		layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
+			container.Size = UDim2.fromOffset(220, math.max(42, (layout.AbsoluteContentSize.Y / scale.Scale) + 8))
+		end)
+
+		function optionapi:ChangeValue(val)
+			if val and val ~= '' then
+				local ind = table.find(self.List, val)
+				if ind then
+					table.remove(self.List, ind)
+					local enInd = table.find(self.ListEnabled, val)
+					if enInd then table.remove(self.ListEnabled, enInd) end
+				else
+					table.insert(self.List, val)
+					table.insert(self.ListEnabled, val)
+				end
+			end
+
+			for _, v in self.Objects do
+				v:Destroy()
+			end
+			table.clear(self.Objects)
+
+			for _, v in self.List do
+				local enabled = table.find(self.ListEnabled, v) ~= nil
+				local row = Instance.new('TextButton')
+				row.Name = v
+				row.Size = UDim2.fromOffset(200, 30)
+				row.BackgroundColor3 = color.Light(uipallet.Main, 0.02)
+				row.AutoButtonColor = false
+				row.Text = ''
+				row.Parent = container
+				addCorner(row)
+
+				local dot = Instance.new('Frame')
+				dot.Size = UDim2.fromOffset(10, 10)
+				dot.Position = UDim2.fromOffset(8, 10)
+				dot.BackgroundColor3 = enabled and optionsettings.Color or color.Light(uipallet.Main, 0.37)
+				dot.Parent = row
+				addCorner(dot, UDim.new(1, 0))
+
+				local rowtitle = Instance.new('TextLabel')
+				rowtitle.Size = UDim2.new(1, -48, 1, 0)
+				rowtitle.Position = UDim2.fromOffset(26, 0)
+				rowtitle.BackgroundTransparency = 1
+				rowtitle.Text = v
+				rowtitle.TextXAlignment = Enum.TextXAlignment.Left
+				rowtitle.TextColor3 = color.Dark(uipallet.Text, 0.16)
+				rowtitle.TextSize = 13
+				rowtitle.FontFace = uipallet.Font
+				rowtitle.Parent = row
+
+				local close = Instance.new('ImageButton')
+				close.Size = UDim2.fromOffset(16, 16)
+				close.Position = UDim2.new(1, -22, 0, 7)
+				close.BackgroundTransparency = 1
+				close.Image = getcustomasset('newvape/assets/new/closemini.png')
+				close.ImageColor3 = color.Light(uipallet.Text, 0.2)
+				close.Parent = row
+				close.MouseButton1Click:Connect(function()
+					optionapi:ChangeValue(v)
+				end)
+
+				row.MouseButton1Click:Connect(function()
+					local ind = table.find(self.ListEnabled, v)
+					if ind then
+						table.remove(self.ListEnabled, ind)
+						dot.BackgroundColor3 = color.Light(uipallet.Main, 0.37)
+					else
+						table.insert(self.ListEnabled, v)
+						dot.BackgroundColor3 = optionsettings.Color
+					end
+					task.spawn(optionsettings.Function)
+				end)
+
+				table.insert(self.Objects, row)
+			end
+
+			task.spawn(optionsettings.Function)
+		end
+
+		function optionapi:Save(tab)
+			tab[optionsettings.Name] = {
+				List = self.List,
+				ListEnabled = self.ListEnabled
+			}
+		end
+
+		function optionapi:Load(tab)
+			self.List = tab.List or {}
+			self.ListEnabled = tab.ListEnabled or {}
+			self:ChangeValue()
+		end
+
+		addbtn.MouseButton1Click:Connect(function()
+			if addbox.Text ~= '' and not table.find(optionapi.List, addbox.Text) then
+				optionapi:ChangeValue(addbox.Text)
+				addbox.Text = ''
+			end
+		end)
+		addbox.FocusLost:Connect(function(enter)
+			if enter and addbox.Text ~= '' and not table.find(optionapi.List, addbox.Text) then
+				optionapi:ChangeValue(addbox.Text)
+				addbox.Text = ''
+			end
+		end)
+
+		optionapi.Object = container
+		if parentapi and parentapi.Options and not parentapi.Options[optionsettings.Name] then
+			parentapi.Options[optionsettings.Name] = optionapi
+		end
+
+		return optionapi
 	end
 }
 
@@ -544,7 +1644,7 @@ task.spawn(function()
 				v:SetValue(hue)
 			end
 		end
-		task.wait(1 / mainapi.RainbowUpdateSpeed.Value)
+		task.wait(1 / math.max(mainapi.RainbowUpdateSpeed.Value, 1))
 	until mainapi.Loaded == nil
 end)
 
@@ -724,7 +1824,7 @@ function mainapi:CreateGUI()
 		label.Parent = bind
 
 		function optionapi:SetBind(tab)
-			mainapi.Keybind = #tab <= 0 and mainapi.Keybind or table.clone(tab)
+			mainapi.Keybind = (not tab or #tab <= 0) and mainapi.Keybind or table.clone(tab)
 			self.Bind = mainapi.Keybind
 			if mainapi.VapeButton then
 				mainapi.VapeButton:Destroy()
@@ -735,7 +1835,7 @@ function mainapi:CreateGUI()
 			label.Visible = true
 			icon.Visible = false
 			label.Text = table.concat(mainapi.Keybind, ' + '):upper()
-			bind.Size = UDim2.fromOffset(math.max(getfontsize(label.Text, label.TextSize, label.Font).X + 10, 20), 21)
+			bind.Size = UDim2.fromOffset(math.max(getfontsize(label.Text, label.TextSize, label.FontFace).X + 10, 20), 21)
 		end
 
 		bind.MouseEnter:Connect(function()
@@ -831,14 +1931,14 @@ function mainapi:CreateGUI()
 		button.MouseEnter:Connect(function()
 			if not optionapi.Enabled then
 				button.TextColor3 = uipallet.Text
-				if buttonicon then buttonicon.ImageColor3 = uipallet.Text end
+				if icon then icon.ImageColor3 = uipallet.Text end
 				button.BackgroundColor3 = color.Light(uipallet.Main, 0.02)
 			end
 		end)
 		button.MouseLeave:Connect(function()
 			if not optionapi.Enabled then
 				button.TextColor3 = color.Dark(uipallet.Text, 0.16)
-				if buttonicon then buttonicon.ImageColor3 = color.Dark(uipallet.Text, 0.16) end
+				if icon then icon.ImageColor3 = color.Dark(uipallet.Text, 0.16) end
 				button.BackgroundColor3 = uipallet.Main
 			end
 		end)
@@ -886,12 +1986,12 @@ function mainapi:CreateGUI()
 		shadow.Text = ''
 		shadow.Parent = window
 		addCorner(shadow)
-		local window = Instance.new('Frame')
-		window.Size = UDim2.fromOffset(220, 42)
-		window.Position = UDim2.fromScale(0, 1)
-		window.BackgroundColor3 = uipallet.Main
-		window.Parent = shadow
-		addCorner(window)
+		local overlayWindow = Instance.new('Frame')
+		overlayWindow.Size = UDim2.fromOffset(220, 42)
+		overlayWindow.Position = UDim2.fromScale(0, 1)
+		overlayWindow.BackgroundColor3 = uipallet.Main
+		overlayWindow.Parent = shadow
+		addCorner(overlayWindow)
 		local icon = Instance.new('ImageLabel')
 		icon.Name = 'Icon'
 		icon.Size = UDim2.fromOffset(14, 12)
@@ -899,34 +1999,34 @@ function mainapi:CreateGUI()
 		icon.BackgroundTransparency = 1
 		icon.Image = getcustomasset('newvape/assets/new/overlaystab.png')
 		icon.ImageColor3 = uipallet.Text
-		icon.Parent = window
-		local title = Instance.new('TextLabel')
-		title.Name = 'Title'
-		title.Size = UDim2.new(1, -36, 0, 38)
-		title.Position = UDim2.fromOffset(36, 0)
-		title.BackgroundTransparency = 1
-		title.Text = 'Overlays'
-		title.TextXAlignment = Enum.TextXAlignment.Left
-		title.TextColor3 = uipallet.Text
-		title.TextSize = 15
-		title.FontFace = uipallet.Font
-		title.Parent = window
-		local close = addCloseButton(window, 7)
+		icon.Parent = overlayWindow
+		local overlayTitle = Instance.new('TextLabel')
+		overlayTitle.Name = 'Title'
+		overlayTitle.Size = UDim2.new(1, -36, 0, 38)
+		overlayTitle.Position = UDim2.fromOffset(36, 0)
+		overlayTitle.BackgroundTransparency = 1
+		overlayTitle.Text = 'Overlays'
+		overlayTitle.TextXAlignment = Enum.TextXAlignment.Left
+		overlayTitle.TextColor3 = uipallet.Text
+		overlayTitle.TextSize = 15
+		overlayTitle.FontFace = uipallet.Font
+		overlayTitle.Parent = overlayWindow
+		local overlayClose = addCloseButton(overlayWindow, 7)
 		local divider = Instance.new('Frame')
 		divider.Name = 'Divider'
 		divider.Size = UDim2.new(1, 0, 0, 1)
 		divider.Position = UDim2.fromOffset(0, 37)
 		divider.BackgroundColor3 = color.Light(uipallet.Main, 0.02)
 		divider.BorderSizePixel = 0
-		divider.Parent = window
+		divider.Parent = overlayWindow
 		local childrentoggle = Instance.new('Frame')
 		childrentoggle.Position = UDim2.fromOffset(0, 38)
 		childrentoggle.BackgroundTransparency = 1
-		childrentoggle.Parent = window
-		local windowlist = Instance.new('UIListLayout')
-		windowlist.SortOrder = Enum.SortOrder.LayoutOrder
-		windowlist.HorizontalAlignment = Enum.HorizontalAlignment.Center
-		windowlist.Parent = childrentoggle
+		childrentoggle.Parent = overlayWindow
+		local overlaylist = Instance.new('UIListLayout')
+		overlaylist.SortOrder = Enum.SortOrder.LayoutOrder
+		overlaylist.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		overlaylist.Parent = childrentoggle
 
 		function optionapi:CreateToggle(togglesettings)
 			local toggleapi = {
@@ -946,14 +2046,14 @@ function mainapi:CreateGUI()
 			toggle.TextSize = 14
 			toggle.FontFace = uipallet.Font
 			toggle.Parent = childrentoggle
-			local icon = Instance.new('ImageLabel')
-			icon.Name = 'Icon'
-			icon.Size = togglesettings.Size
-			icon.Position = togglesettings.Position
-			icon.BackgroundTransparency = 1
-			icon.Image = togglesettings.Icon
-			icon.ImageColor3 = uipallet.Text
-			icon.Parent = toggle
+			local toggleIcon = Instance.new('ImageLabel')
+			toggleIcon.Name = 'Icon'
+			toggleIcon.Size = togglesettings.Size
+			toggleIcon.Position = togglesettings.Position
+			toggleIcon.BackgroundTransparency = 1
+			toggleIcon.Image = togglesettings.Icon
+			toggleIcon.ImageColor3 = uipallet.Text
+			toggleIcon.Parent = toggle
 			local knob = Instance.new('Frame')
 			knob.Name = 'Knob'
 			knob.Size = UDim2.fromOffset(22, 12)
@@ -1028,15 +2128,15 @@ function mainapi:CreateGUI()
 			tween:Tween(shadow, uipallet.Tween, {
 				BackgroundTransparency = 0.5
 			})
-			tween:Tween(window, uipallet.Tween, {
-				Position = UDim2.new(0, 0, 1, -(window.Size.Y.Offset))
+			tween:Tween(overlayWindow, uipallet.Tween, {
+				Position = UDim2.new(0, 0, 1, -(overlayWindow.Size.Y.Offset))
 			})
 		end)
-		close.MouseButton1Click:Connect(function()
+		overlayClose.MouseButton1Click:Connect(function()
 			tween:Tween(shadow, uipallet.Tween, {
 				BackgroundTransparency = 1
 			})
-			tween:Tween(window, uipallet.Tween, {
+			tween:Tween(overlayWindow, uipallet.Tween, {
 				Position = UDim2.fromScale(0, 1)
 			})
 			task.wait(0.2)
@@ -1046,18 +2146,18 @@ function mainapi:CreateGUI()
 			tween:Tween(shadow, uipallet.Tween, {
 				BackgroundTransparency = 1
 			})
-			tween:Tween(window, uipallet.Tween, {
+			tween:Tween(overlayWindow, uipallet.Tween, {
 				Position = UDim2.fromScale(0, 1)
 			})
 			task.wait(0.2)
 			shadow.Visible = false
 		end)
-		windowlist:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
+		overlaylist:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
 			if mainapi.ThreadFix then
 				setthreadidentity(8)
 			end
-			window.Size = UDim2.fromOffset(220, math.min(37 + windowlist.AbsoluteContentSize.Y / scale.Scale, 605))
-			childrentoggle.Size = UDim2.fromOffset(220, window.Size.Y.Offset - 5)
+			overlayWindow.Size = UDim2.fromOffset(220, math.min(37 + overlaylist.AbsoluteContentSize.Y / scale.Scale, 605))
+			childrentoggle.Size = UDim2.fromOffset(220, overlayWindow.Size.Y.Offset - 5)
 		end)
 
 		mainapi.Overlays = optionapi
@@ -1092,67 +2192,67 @@ function mainapi:CreateGUI()
 		arrow.Image = getcustomasset('newvape/assets/new/expandright.png')
 		arrow.ImageColor3 = color.Light(uipallet.Main, 0.37)
 		arrow.Parent = button
-		local settingspane = Instance.new('TextButton')
-		settingspane.Size = UDim2.fromScale(1, 1)
-		settingspane.BackgroundColor3 = uipallet.Main
-		settingspane.AutoButtonColor = false
-		settingspane.Visible = false
-		settingspane.Text = ''
-		settingspane.Parent = window
-		local title = Instance.new('TextLabel')
-		title.Name = 'Title'
-		title.Size = UDim2.new(1, -36, 0, 20)
-		title.Position = UDim2.fromOffset(math.abs(title.Size.X.Offset), 11)
-		title.BackgroundTransparency = 1
-		title.Text = categorysettings.Name
-		title.TextXAlignment = Enum.TextXAlignment.Left
-		title.TextColor3 = uipallet.Text
-		title.TextSize = 13
-		title.FontFace = uipallet.Font
-		title.Parent = settingspane
-		local close = addCloseButton(settingspane)
-		local back = Instance.new('ImageButton')
-		back.Name = 'Back'
-		back.Size = UDim2.fromOffset(16, 16)
-		back.Position = UDim2.fromOffset(11, 13)
-		back.BackgroundTransparency = 1
-		back.Image = getcustomasset('newvape/assets/new/back.png')
-		back.ImageColor3 = color.Light(uipallet.Main, 0.37)
-		back.Parent = settingspane
-		addCorner(settingspane)
-		local settingschildren = Instance.new('Frame')
-		settingschildren.Name = 'Children'
-		settingschildren.Size = UDim2.new(1, 0, 1, -57)
-		settingschildren.Position = UDim2.fromOffset(0, 41)
-		settingschildren.BackgroundColor3 = uipallet.Main
-		settingschildren.BorderSizePixel = 0
-		settingschildren.Parent = settingspane
+		local subpane = Instance.new('TextButton')
+		subpane.Size = UDim2.fromScale(1, 1)
+		subpane.BackgroundColor3 = uipallet.Main
+		subpane.AutoButtonColor = false
+		subpane.Visible = false
+		subpane.Text = ''
+		subpane.Parent = window
+		local subTitle = Instance.new('TextLabel')
+		subTitle.Name = 'Title'
+		subTitle.Size = UDim2.new(1, -36, 0, 20)
+		subTitle.Position = UDim2.fromOffset(math.abs(subTitle.Size.X.Offset), 11)
+		subTitle.BackgroundTransparency = 1
+		subTitle.Text = categorysettings.Name
+		subTitle.TextXAlignment = Enum.TextXAlignment.Left
+		subTitle.TextColor3 = uipallet.Text
+		subTitle.TextSize = 13
+		subTitle.FontFace = uipallet.Font
+		subTitle.Parent = subpane
+		local subClose = addCloseButton(subpane)
+		local subBack = Instance.new('ImageButton')
+		subBack.Name = 'Back'
+		subBack.Size = UDim2.fromOffset(16, 16)
+		subBack.Position = UDim2.fromOffset(11, 13)
+		subBack.BackgroundTransparency = 1
+		subBack.Image = getcustomasset('newvape/assets/new/back.png')
+		subBack.ImageColor3 = color.Light(uipallet.Main, 0.37)
+		subBack.Parent = subpane
+		addCorner(subpane)
+		local subchildren = Instance.new('Frame')
+		subchildren.Name = 'Children'
+		subchildren.Size = UDim2.new(1, 0, 1, -57)
+		subchildren.Position = UDim2.fromOffset(0, 41)
+		subchildren.BackgroundColor3 = uipallet.Main
+		subchildren.BorderSizePixel = 0
+		subchildren.Parent = subpane
 		local divider = Instance.new('Frame')
 		divider.Name = 'Divider'
 		divider.Size = UDim2.new(1, 0, 0, 1)
 		divider.BackgroundColor3 = Color3.new(1, 1, 1)
 		divider.BackgroundTransparency = 0.928
 		divider.BorderSizePixel = 0
-		divider.Parent = settingschildren
-		local settingswindowlist = Instance.new('UIListLayout')
-		settingswindowlist.SortOrder = Enum.SortOrder.LayoutOrder
-		settingswindowlist.HorizontalAlignment = Enum.HorizontalAlignment.Center
-		settingswindowlist.Parent = settingschildren
+		divider.Parent = subchildren
+		local subwindowlist = Instance.new('UIListLayout')
+		subwindowlist.SortOrder = Enum.SortOrder.LayoutOrder
+		subwindowlist.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		subwindowlist.Parent = subchildren
 
 		for i, v in components do
 			optionapi['Create'..i] = function(_, settings)
-				return v(settings, settingschildren, categoryapi)
+				return v(settings, subchildren, categoryapi)
 			end
 		end
 
-		back.MouseEnter:Connect(function()
-			back.ImageColor3 = uipallet.Text
+		subBack.MouseEnter:Connect(function()
+			subBack.ImageColor3 = uipallet.Text
 		end)
-		back.MouseLeave:Connect(function()
-			back.ImageColor3 = color.Light(uipallet.Main, 0.37)
+		subBack.MouseLeave:Connect(function()
+			subBack.ImageColor3 = color.Light(uipallet.Main, 0.37)
 		end)
-		back.MouseButton1Click:Connect(function()
-			settingspane.Visible = false
+		subBack.MouseButton1Click:Connect(function()
+			subpane.Visible = false
 		end)
 		button.MouseEnter:Connect(function()
 			button.TextColor3 = uipallet.Text
@@ -1163,10 +2263,10 @@ function mainapi:CreateGUI()
 			button.BackgroundColor3 = uipallet.Main
 		end)
 		button.MouseButton1Click:Connect(function()
-			settingspane.Visible = true
+			subpane.Visible = true
 		end)
-		close.MouseButton1Click:Connect(function()
-			settingspane.Visible = false
+		subClose.MouseButton1Click:Connect(function()
+			subpane.Visible = false
 		end)
 		windowlist:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
 			if mainapi.ThreadFix then
@@ -1222,17 +2322,17 @@ function mainapi:CreateGUI()
 			slider.Visible = false
 			slider.Text = ''
 			slider.Parent = settingschildren
-			local title = Instance.new('TextLabel')
-			title.Name = 'Title'
-			title.Size = UDim2.fromOffset(60, 30)
-			title.Position = UDim2.fromOffset(10, 2)
-			title.BackgroundTransparency = 1
-			title.Text = name
-			title.TextXAlignment = Enum.TextXAlignment.Left
-			title.TextColor3 = color.Dark(uipallet.Text, 0.16)
-			title.TextSize = 11
-			title.FontFace = uipallet.Font
-			title.Parent = slider
+			local subTitle = Instance.new('TextLabel')
+			subTitle.Name = 'Title'
+			subTitle.Size = UDim2.fromOffset(60, 30)
+			subTitle.Position = UDim2.fromOffset(10, 2)
+			subTitle.BackgroundTransparency = 1
+			subTitle.Text = name
+			subTitle.TextXAlignment = Enum.TextXAlignment.Left
+			subTitle.TextColor3 = color.Dark(uipallet.Text, 0.16)
+			subTitle.TextSize = 11
+			subTitle.FontFace = uipallet.Font
+			subTitle.Parent = slider
 			local holder = Instance.new('Frame')
 			holder.Name = 'Slider'
 			holder.Size = UDim2.fromOffset(200, 2)
@@ -1331,17 +2431,17 @@ function mainapi:CreateGUI()
 		slider.AutoButtonColor = false
 		slider.Text = ''
 		slider.Parent = settingschildren
-		local title = Instance.new('TextLabel')
-		title.Name = 'Title'
-		title.Size = UDim2.fromOffset(60, 30)
-		title.Position = UDim2.fromOffset(10, 2)
-		title.BackgroundTransparency = 1
-		title.Text = optionsettings.Name
-		title.TextXAlignment = Enum.TextXAlignment.Left
-		title.TextColor3 = color.Dark(uipallet.Text, 0.16)
-		title.TextSize = 11
-		title.FontFace = uipallet.Font
-		title.Parent = slider
+		local sliderTitle = Instance.new('TextLabel')
+		sliderTitle.Name = 'Title'
+		sliderTitle.Size = UDim2.fromOffset(60, 30)
+		sliderTitle.Position = UDim2.fromOffset(10, 2)
+		sliderTitle.BackgroundTransparency = 1
+		sliderTitle.Text = optionsettings.Name
+		sliderTitle.TextXAlignment = Enum.TextXAlignment.Left
+		sliderTitle.TextColor3 = color.Dark(uipallet.Text, 0.16)
+		sliderTitle.TextSize = 11
+		sliderTitle.FontFace = uipallet.Font
+		sliderTitle.Parent = slider
 		local holder = Instance.new('Frame')
 		holder.Name = 'Slider'
 		holder.Size = UDim2.fromOffset(200, 2)
@@ -1350,11 +2450,11 @@ function mainapi:CreateGUI()
 		holder.BorderSizePixel = 0
 		holder.Parent = slider
 		local colornum = 0
-		for i, color in slidercolors do
+		for i, col in slidercolors do
 			local colorframe = Instance.new('Frame')
 			colorframe.Size = UDim2.fromOffset(27 + (((i + 1) % 2) == 0 and 1 or 0), 2)
 			colorframe.Position = UDim2.fromOffset(colornum, 0)
-			colorframe.BackgroundColor3 = color
+			colorframe.BackgroundColor3 = col
 			colorframe.BorderSizePixel = 0
 			colorframe.Parent = holder
 			colornum += (colorframe.Size.X.Offset + 1)
@@ -1383,7 +2483,7 @@ function mainapi:CreateGUI()
 		local expandbutton = Instance.new('TextButton')
 		expandbutton.Name = 'Expand'
 		expandbutton.Size = UDim2.fromOffset(17, 13)
-		expandbutton.Position = UDim2.new(0, getfontsize(title.Text, title.TextSize, title.Font).X + 11, 0, 7)
+		expandbutton.Position = UDim2.new(0, getfontsize(sliderTitle.Text, sliderTitle.TextSize, sliderTitle.FontFace).X + 11, 0, 7)
 		expandbutton.BackgroundTransparency = 1
 		expandbutton.Text = ''
 		expandbutton.Parent = slider
@@ -1659,6 +2759,7 @@ function mainapi:CreateGUI()
 	end)
 	discordbutton.MouseButton1Click:Connect(function()
 		task.spawn(function()
+			if not request then return end
 			local body = httpService:JSONEncode({
 				nonce = httpService:GenerateGUID(false),
 				args = {
@@ -1670,7 +2771,7 @@ function mainapi:CreateGUI()
 
 			for i = 1, 14 do
 				task.spawn(function()
-					request({
+					pcall(request, {
 						Method = 'POST',
 						Url = 'http://127.0.0.1:64'..(53 + i)..'/rpc?v=1',
 						Headers = {
@@ -1685,7 +2786,9 @@ function mainapi:CreateGUI()
 
 		task.spawn(function()
 			tooltip.Text = 'Copied!'
-			setclipboard('https://discord.gg/VZEQJxMSnG')
+			if setclipboard then
+				setclipboard('https://discord.gg/VZEQJxMSnG')
+			end
 		end)
 	end)
 	settingsbutton.MouseEnter:Connect(function()
@@ -1895,19 +2998,19 @@ function mainapi:CreateCategory(categorysettings)
 		modulechildren.Visible = false
 		modulechildren.Parent = children
 		moduleapi.Children = modulechildren
-		local windowlist = Instance.new('UIListLayout')
-		windowlist.SortOrder = Enum.SortOrder.LayoutOrder
-		windowlist.HorizontalAlignment = Enum.HorizontalAlignment.Center
-		windowlist.Parent = modulechildren
-		local divider = Instance.new('Frame')
-		divider.Name = 'Divider'
-		divider.Size = UDim2.new(1, 0, 0, 1)
-		divider.Position = UDim2.new(0, 0, 1, -1)
-		divider.BackgroundColor3 = Color3.new(0.19, 0.19, 0.19)
-		divider.BackgroundTransparency = 0.52
-		divider.BorderSizePixel = 0
-		divider.Visible = false
-		divider.Parent = modulebutton
+		local modwindowlist = Instance.new('UIListLayout')
+		modwindowlist.SortOrder = Enum.SortOrder.LayoutOrder
+		modwindowlist.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		modwindowlist.Parent = modulechildren
+		local moddivider = Instance.new('Frame')
+		moddivider.Name = 'Divider'
+		moddivider.Size = UDim2.new(1, 0, 0, 1)
+		moddivider.Position = UDim2.new(0, 0, 1, -1)
+		moddivider.BackgroundColor3 = Color3.new(0.19, 0.19, 0.19)
+		moddivider.BackgroundTransparency = 0.52
+		moddivider.BorderSizePixel = 0
+		moddivider.Visible = false
+		moddivider.Parent = modulebutton
 		modulesettings.Function = modulesettings.Function or function() end
 		addMaid(moduleapi)
 
@@ -1935,7 +3038,7 @@ function mainapi:CreateCategory(categorysettings)
 				bindtext.Visible = true
 				bindicon.Visible = false
 				bindtext.Text = table.concat(tab, ' + '):upper()
-				bind.Size = UDim2.fromOffset(math.max(getfontsize(bindtext.Text, bindtext.TextSize, bindtext.Font).X + 10, 20), 21)
+				bind.Size = UDim2.fromOffset(math.max(getfontsize(bindtext.Text, bindtext.TextSize, bindtext.FontFace).X + 10, 20), 21)
 			end
 		end
 
@@ -1944,7 +3047,7 @@ function mainapi:CreateCategory(categorysettings)
 				setthreadidentity(8)
 			end
 			self.Enabled = not self.Enabled
-			divider.Visible = self.Enabled
+			moddivider.Visible = self.Enabled
 			gradient.Enabled = self.Enabled
 			modulebutton.TextColor3 = (hovered or modulechildren.Visible) and uipallet.Text or color.Dark(uipallet.Text, 0.16)
 			modulebutton.BackgroundColor3 = (hovered or modulechildren.Visible) and color.Light(uipallet.Main, 0.02) or uipallet.Main
@@ -2072,11 +3175,11 @@ function mainapi:CreateCategory(categorysettings)
 				heldbutton = false
 			end)
 		end
-		windowlist:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
+		modwindowlist:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
 			if mainapi.ThreadFix then
 				setthreadidentity(8)
 			end
-			modulechildren.Size = UDim2.new(1, 0, 0, windowlist.AbsoluteContentSize.Y / scale.Scale)
+			modulechildren.Size = UDim2.new(1, 0, 0, modwindowlist.AbsoluteContentSize.Y / scale.Scale)
 		end)
 
 		moduleapi.Object = modulebutton
@@ -2303,7 +3406,7 @@ function mainapi:CreateOverlay(categorysettings)
 	end
 
 	for i, v in components do
-		categoryapi['Create'..i] = function(self, optionsettings)
+		categoryapi['Create'..i] = function(_, optionsettings)
 			return v(optionsettings, children, categoryapi)
 		end
 	end
@@ -2527,7 +3630,7 @@ function mainapi:CreateCategoryList(categorysettings)
 		table.clear(self.Objects)
 		self.Selected = nil
 
-		for i, v in (categorysettings.Profiles and mainapi.Profiles or self.List) do
+		for _, v in (categorysettings.Profiles and mainapi.Profiles or self.List) do
 			if categorysettings.Profiles then
 				local object = Instance.new('TextButton')
 				object.Name = v.Name
@@ -2668,7 +3771,7 @@ function mainapi:CreateCategoryList(categorysettings)
 					end
 				end)
 
-				local function bindFunction(self, tab, mouse)
+				local function bindFunction(_, tab, mouse)
 					v.Bind = table.clone(tab)
 					if mouse then
 						bindcovertext.Text = #tab <= 0 and 'BIND REMOVED' or 'BOUND TO '..table.concat(tab, ' + '):upper()
@@ -2687,7 +3790,7 @@ function mainapi:CreateCategoryList(categorysettings)
 						bindtext.Visible = true
 						bindicon.Visible = false
 						bindtext.Text = table.concat(tab, ' + '):upper()
-						bind.Size = UDim2.fromOffset(math.max(getfontsize(bindtext.Text, bindtext.TextSize, bindtext.Font).X + 10, 20), 21)
+						bind.Size = UDim2.fromOffset(math.max(getfontsize(bindtext.Text, bindtext.TextSize, bindtext.FontFace).X + 10, 20), 21)
 					end
 				end
 
@@ -2815,7 +3918,7 @@ function mainapi:CreateCategoryList(categorysettings)
 	end
 
 	for i, v in components do
-		categoryapi['Create'..i] = function(self, optionsettings)
+		categoryapi['Create'..i] = function(_, optionsettings)
 			return v(optionsettings, childrentwo, categoryapi)
 		end
 	end
@@ -2827,7 +3930,7 @@ function mainapi:CreateCategoryList(categorysettings)
 		addbutton.ImageTransparency = 0.3
 	end)
 	addbutton.MouseButton1Click:Connect(function()
-		if not table.find(categoryapi.List, addvalue.Text) then
+		if addvalue.Text ~= '' and not table.find(categoryapi.List, addvalue.Text) then
 			categoryapi:ChangeValue(addvalue.Text)
 			addvalue.Text = ''
 		end
@@ -2845,7 +3948,7 @@ function mainapi:CreateCategoryList(categorysettings)
 		categoryapi:Expand()
 	end)
 	addvalue.FocusLost:Connect(function(enter)
-		if enter and not table.find(categoryapi.List, addvalue.Text) then
+		if enter and addvalue.Text ~= '' and not table.find(categoryapi.List, addvalue.Text) then
 			categoryapi:ChangeValue(addvalue.Text)
 			addvalue.Text = ''
 		end
@@ -2895,8 +3998,8 @@ function mainapi:CreateCategoryList(categorysettings)
 
 	categoryapi.Button = self.Categories.Main:CreateButton({
 		Name = categorysettings.Name,
-		Icon = categorysettings.CategoryIcon,
-		Size = categorysettings.CategorySize,
+		Icon = categorysettings.CategoryIcon or categorysettings.Icon,
+		Size = categorysettings.CategorySize or categorysettings.Size,
 		Window = window
 	})
 
@@ -3359,7 +4462,7 @@ function mainapi:CreateLegit()
 end
 
 function mainapi:CreateNotification(title, text, duration, type)
-	if not self.Notifications.Enabled then return end
+	if self.Notifications and not self.Notifications.Enabled then return end
 	task.delay(0, function()
 		if self.ThreadFix then
 			setthreadidentity(8)
@@ -3469,17 +4572,17 @@ function mainapi:Load(skipgui, profile)
 		end
 
 		if not skipgui then
-			self.Keybind = guidata.Keybind
-			for i, v in guidata.Categories do
+			self.Keybind = guidata.Keybind or self.Keybind
+			for i, v in guidata.Categories or {} do
 				local object = self.Categories[i]
 				if not object then continue end
 				if object.Options and v.Options then
 					self:LoadOptions(object, v.Options)
 				end
-				if v.Enabled then
+				if v.Enabled and object.Button then
 					object.Button:Toggle()
 				end
-				if v.Pinned then
+				if v.Pinned and object.Pin then
 					object:Pin()
 				end
 				if v.Expanded and object.Expand then
@@ -3504,10 +4607,9 @@ function mainapi:Load(skipgui, profile)
 	self.Categories.Profiles:ChangeValue()
 	if self.ProfileLabel then
 		self.ProfileLabel.Text = #self.Profile > 10 and self.Profile:sub(1, 10)..'...' or self.Profile
-		self.ProfileLabel.Size = UDim2.fromOffset(getfontsize(self.ProfileLabel.Text, self.ProfileLabel.TextSize, self.ProfileLabel.Font).X + 16, 24)
+		self.ProfileLabel.Size = UDim2.fromOffset(getfontsize(self.ProfileLabel.Text, self.ProfileLabel.TextSize, self.ProfileLabel.FontFace).X + 16, 24)
 	end
-
-	if isfile('newvape/profiles/'..self.Profile..self.Place..'.txt') then
+    if isfile('newvape/profiles/'..self.Profile..self.Place..'.txt') then
 		local savedata = loadJson('newvape/profiles/'..self.Profile..self.Place..'.txt')
 		if not savedata then
 			savedata = {Categories = {}, Modules = {}, Legit = {}}
@@ -3515,16 +4617,16 @@ function mainapi:Load(skipgui, profile)
 			savecheck = false
 		end
 
-		for i, v in savedata.Categories do
+		for i, v in savedata.Categories or {} do
 			local object = self.Categories[i]
 			if not object then continue end
 			if object.Options and v.Options then
 				self:LoadOptions(object, v.Options)
 			end
-			if v.Pinned ~= object.Pinned then
+			if v.Pinned ~= nil and v.Pinned ~= object.Pinned and object.Pin then
 				object:Pin()
 			end
-			if v.Expanded ~= nil and v.Expanded ~= object.Expanded then
+			if v.Expanded ~= nil and v.Expanded ~= object.Expanded and object.Expand then
 				object:Expand()
 			end
 			if object.Button and (v.Enabled or false) ~= object.Button.Enabled then
@@ -3535,32 +4637,38 @@ function mainapi:Load(skipgui, profile)
 				object.ListEnabled = v.ListEnabled or {}
 				object:ChangeValue()
 			end
-			object.Object.Position = UDim2.fromOffset(v.Position.X, v.Position.Y)
+			if v.Position then
+				object.Object.Position = UDim2.fromOffset(v.Position.X, v.Position.Y)
+			end
 		end
 
-		for i, v in savedata.Modules do
+		for i, v in savedata.Modules or {} do
 			local object = self.Modules[i]
 			if not object then continue end
 			if object.Options and v.Options then
 				self:LoadOptions(object, v.Options)
 			end
-			if v.Enabled ~= object.Enabled then
+			if v.Enabled ~= nil and v.Enabled ~= object.Enabled then
 				if skipgui then
-					if self.ToggleNotifications.Enabled then self:CreateNotification('Module Toggled', i.."<font color='#FFFFFF'> has been </font>"..(v.Enabled and "<font color='#5AFF5A'>Enabled</font>" or "<font color='#FF5A5A'>Disabled</font>").."<font color='#FFFFFF'>!</font>", 0.75) end
+					if self.ToggleNotifications.Enabled then
+						self:CreateNotification('Module Toggled', i.."<font color='#FFFFFF'> has been </font>"..(v.Enabled and "<font color='#5AFF5A'>Enabled</font>" or "<font color='#FF5A5A'>Disabled</font>").."<font color='#FFFFFF'>!</font>", 0.75)
+					end
 				end
 				object:Toggle(true)
 			end
-			object:SetBind(v.Bind)
-			object.Object.Bind.Visible = #v.Bind > 0
+			if v.Bind then
+				object:SetBind(v.Bind)
+				object.Object.Bind.Visible = #v.Bind > 0
+			end
 		end
 
-		for i, v in savedata.Legit do
+		for i, v in savedata.Legit or {} do
 			local object = self.Legit.Modules[i]
 			if not object then continue end
 			if object.Options and v.Options then
 				self:LoadOptions(object, v.Options)
 			end
-			if object.Enabled ~= v.Enabled then
+			if v.Enabled ~= nil and object.Enabled ~= v.Enabled then
 				object:Toggle()
 			end
 			if v.Position and object.Children then
@@ -3687,8 +4795,11 @@ function mainapi:Save(newprofile)
 		}
 	end
 
-	writefile('newvape/profiles/'..game.GameId..'.gui.txt', httpService:JSONEncode(guidata))
-	writefile('newvape/profiles/'..self.Profile..self.Place..'.txt', httpService:JSONEncode(savedata))
+	local guiPath = 'newvape/profiles/'..game.GameId..'.gui.txt'
+	local profilePath = 'newvape/profiles/'..self.Profile..self.Place..'.txt'
+	ensureFolder(guiPath)
+	writefile(guiPath, httpService:JSONEncode(guidata))
+	writefile(profilePath, httpService:JSONEncode(savedata))
 end
 
 function mainapi:SaveOptions(object, savedoptions)
@@ -3746,7 +4857,7 @@ gui.ZIndexBehavior = Enum.ZIndexBehavior.Global
 gui.IgnoreGuiInset = true
 gui.OnTopOfCoreBlur = true
 if mainapi.ThreadFix then
-	gui.Parent = cloneref(game:GetService('CoreGui'))--(gethui and gethui()) or cloneref(game:GetService('CoreGui'))
+	gui.Parent = cloneref(game:GetService('CoreGui'))
 else
 	gui.Parent = cloneref(game:GetService('Players')).LocalPlayer.PlayerGui
 	gui.ResetOnSpawn = false
@@ -3763,16 +4874,6 @@ clickgui.Size = UDim2.fromScale(1, 1)
 clickgui.BackgroundTransparency = 1
 clickgui.Visible = false
 clickgui.Parent = scaledgui
-local scarcitybanner = Instance.new('TextLabel')
-scarcitybanner.Size = UDim2.fromScale(1, 0.02)
-scarcitybanner.Position = UDim2.fromScale(0, 0.97)
-scarcitybanner.BackgroundTransparency = 1
-scarcitybanner.Text = 'The discord link has been fixed, click the discord icon to join.'
-scarcitybanner.TextScaled = true
-scarcitybanner.TextColor3 = Color3.new(1, 1, 1)
-scarcitybanner.TextStrokeTransparency = 0.5
-scarcitybanner.FontFace = uipallet.Font
-scarcitybanner.Parent = clickgui
 local modal = Instance.new('TextButton')
 modal.BackgroundTransparency = 1
 modal.Modal = true
@@ -3997,16 +5098,11 @@ mainapi.MultiKeybind = general:CreateToggle({
 general:CreateButton({
 	Name = 'Reset current profile',
 	Function = function()
-	mainapi.Save = function() end
+		mainapi.Save = function() end
 		if isfile('newvape/profiles/'..mainapi.Profile..mainapi.Place..'.txt') and delfile then
 			delfile('newvape/profiles/'..mainapi.Profile..mainapi.Place..'.txt')
 		end
-		shared.vapereload = true
-		if shared.VapeDeveloper then
-			loadstring(readfile('newvape/loader.lua'), 'loader')()
-		else
-			loadstring(game:HttpGet('https://raw.githubusercontent.com/7GrandDadPGN/VapeCompiled/'..readfile('newvape/profiles/commit.txt')..'/loader.lua', true))()
-		end
+		reloadVape()
 	end,
 	Tooltip = 'This will set your profile to the default settings of Vape'
 })
@@ -4020,12 +5116,7 @@ general:CreateButton({
 general:CreateButton({
 	Name = 'Reinject',
 	Function = function()
-		shared.vapereload = true
-		if shared.VapeDeveloper then
-			loadstring(readfile('newvape/loader.lua'), 'loader')()
-		else
-			loadstring(game:HttpGet('https://raw.githubusercontent.com/7GrandDadPGN/VapeCompiled/'..readfile('newvape/profiles/commit.txt')..'/loader.lua', true))()
-		end
+		reloadVape()
 	end,
 	Tooltip = 'Reloads vape for debugging purposes'
 })
@@ -4127,16 +5218,12 @@ guipane:CreateDropdown({
 	List = inputService.TouchEnabled and {'new', 'old'} or {'new', 'old', 'rise'},
 	Function = function(val, mouse)
 		if mouse then
+			ensureFolder('newvape/profiles/gui.txt')
 			writefile('newvape/profiles/gui.txt', val)
-			shared.vapereload = true
-			if shared.VapeDeveloper then
-				loadstring(readfile('newvape/loader.lua'), 'loader')()
-			else
-				loadstring(game:HttpGet('https://raw.githubusercontent.com/7GrandDadPGN/VapeCompiled/'..readfile('newvape/profiles/commit.txt')..'/loader.lua', true))()
-			end
+			reloadVape()
 		end
 	end,
-	Tooltip = 'new - The newest vape theme to since v4.05\nold - The vape theme pre v4.05\nrise - Rise 6.0'
+	Tooltip = 'new - The newest vape theme since v4.05\nold - The vape theme pre v4.05\nrise - Rise 6.0'
 })
 mainapi.RainbowMode = guipane:CreateDropdown({
 	Name = 'Rainbow Mode',
@@ -4936,7 +6023,7 @@ function mainapi:UpdateGUI(hue, sat, val, default)
 
 		local customcolor = textguicolordrop.Value == 'Custom color' and Color3.fromHSV(textguicolor.Hue, textguicolor.Sat, textguicolor.Value) or nil
 		for i, v in VapeLabels do
-			v.Text.TextColor3 = customcolor or (mainapi.GUIColor.Rainbow and Color3.fromHSV(mainapi:Color((hue - ((textguigradient and i + 2 or i) * 0.025)) % 1)) or VapeLogoGradient.Color.Keypoints[2].Value)
+			v.Text.TextColor3 = customcolor or (mainapi.GUIColor.Rainbow and Color3.fromHSV(mainapi:Color((hue - ((textguigradient.Enabled and i + 2 or i) * 0.025)) % 1)) or VapeLogoGradient.Color.Keypoints[2].Value)
 			if v.Color then
 				v.Color.BackgroundColor3 = v.Text.TextColor3
 			end
